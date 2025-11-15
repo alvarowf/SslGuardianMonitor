@@ -1,0 +1,86 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("SQLITE_DATABASE_URL")
+}
+
+model MonitoredUrl {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  url       String   @unique
+  name      String?
+
+  expirationDate DateTime?
+  issuer         String?
+  subject        String?
+
+  daysRemaining  Int?
+  status         CertificateStatus @default(PENDING)
+  lastCheckedAt  DateTime?
+  errorMessage   String?
+
+  checks         CertificateCheck[]
+
+  @@index([expirationDate])
+  @@index([status])
+  @@map("monitored_urls")
+}
+
+model CertificateCheck {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  monitoredUrlId String
+  monitoredUrl   MonitoredUrl @relation(fields: [monitoredUrlId], references: [id], onDelete: Cascade)
+
+  expirationDate DateTime?
+  daysRemaining  Int?
+  status         CertificateStatus
+  errorMessage   String?
+  responseTime   Int?
+
+  @@index([monitoredUrlId])
+  @@index([createdAt])
+  @@map("certificate_checks")
+}
+
+enum CertificateStatus {
+  VALID
+  WARNING
+  CRITICAL
+  EXPIRED
+  ERROR
+  PENDING
+}
+
+model SystemConfig {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  updatedAt DateTime @updatedAt
+
+  @@map("system_config")
+}
+
+model ScheduledJob {
+  id            String   @id @default(cuid())
+  jobName       String   @unique
+  lastRunAt     DateTime?
+  nextRunAt     DateTime?
+  status        JobStatus @default(IDLE)
+  errorMessage  String?
+
+  @@map("scheduled_jobs")
+}
+
+enum JobStatus {
+  IDLE
+  RUNNING
+  COMPLETED
+  FAILED
+}
