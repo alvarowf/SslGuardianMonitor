@@ -1,0 +1,269 @@
+considere este prd, flowchart e schema prisma e crie uma aplicacao usando next.js versao 15, com a abordagem app router directory
+Documento de Requisitos do Produto (PRD)
+Nome do Projeto: SSL Guardian (Monitor de Validade de Certificados)
+Versão: 1.0
+Status: Rascunho Inicial
+
+🎯 Introdução e Objetivo
+O objetivo deste projeto é desenvolver uma aplicação web para monitorar a data de expiração de certificados SSL/TLS de múltiplos domínios. A ferramenta visa prevenir a indisponibilidade de sites e alertas de segurança no navegador devido a certificados expirados, permitindo que os administradores visualizem e gerenciem o status de suas URLs de forma centralizada.
+
+👤 Público-Alvo
+Desenvolvedores e DevOps.
+Administradores de Sistemas (SysAdmins).
+Gestores de TI que precisam de visibilidade sobre a segurança dos domínios da empresa.
+
+⚙️ Requisitos Funcionais (RF)
+Esta seção detalha as funcionalidades principais solicitadas (CRUD + Monitoramento).
+RF01 - Cadastro de URL (Create)
+O sistema deve permitir que o usuário adicione uma nova URL para ser monitorada.
+Inputs: URL (ex: https://google.com), Nome do Projeto/Alias (opcional).
+Validação: O sistema deve verificar se o formato da URL é válido e se o host é acessível antes de salvar.
+Ação do Sistema: Ao salvar, o sistema deve executar uma verificação imediata do SSL para popular os dados iniciais.
+RF02 - Listagem de URLs (Read)
+O sistema deve exibir uma tabela ou grade com todas as URLs cadastradas.
+Colunas da Tabela:
+Nome/Alias.
+URL.
+Data de Expiração (DD/MM/AAAA).
+Dias Restantes.
+Status (Ícone ou Label Colorido).
+Ações (Editar/Excluir).
+Ordenação: O padrão deve ser ordenar pelos certificados mais próximos do vencimento.
+RF03 - Lógica de Status das URLs
+O status deve ser visual e calculado automaticamente com base nos "Dias Restantes":
+🟢 Válido (Seguro): Mais de 30 dias para expirar.
+🟡 Atenção: Entre 7 e 30 dias para expirar.
+🔴 Crítico/Expirado: Menos de 7 dias ou já expirado.
+⚪ Erro: Não foi possível conectar ou obter o certificado.
+RF04 - Editar URLs (Update)
+O sistema deve permitir a alteração dos dados de um registro existente.
+Campos Editáveis: URL e Nome/Alias.
+Comportamento: Ao editar a URL, o status e a data de expiração devem ser revalidados imediatamente.
+RF05 - Deletar URLs (Delete)
+O sistema deve permitir remover uma URL do monitoramento.
+Segurança: Deve haver um modal de confirmação ("Tem certeza que deseja parar de monitorar este site?") para evitar exclusões acidentais.
+RF06 - Rotina de Monitoramento (Background Job)
+O sistema deve possuir um "Cron Job" ou agendador que roda (por exemplo, uma vez ao dia) para verificar a validade de todos os certificados cadastrados e atualizar o banco de dados.
+
+🛡️ Requisitos Não-Funcionais (RNF)
+RNF01 - Desempenho: A listagem das URLs deve carregar em menos de 2 segundos, mesmo com 100+ domínios cadastrados.
+RNF02 - Interface (UI): O design deve ser limpo, responsivo e facilitar a identificação visual rápida de problemas (uso de cores semáforo: Verde/Amarelo/Vermelho).
+RNF03 - Precisão: A verificação do SSL deve considerar a cadeia de certificação para garantir que a data capturada é a do domínio final.
+
+🏗️ Arquitetura Sugerida (High-Level)
+Para atender aos requisitos de forma ágil, sugere-se a seguinte stack tecnológica:
+Frontend: React, Vue.js ou simplesmente HTML/TailwindCSS (para renderização server-side).
+Backend: Node.js (com biblioteca https ou ssl-checker) ou Python (com biblioteca ssl e socket).
+Banco de Dados: SQLite (para simplicidade inicial) ou PostgreSQL.
+Scheduler: Node-cron (Node) ou Celery/APScheduler (Python).
+
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+provider = "prisma-client-js"
+}
+
+datasource db {
+provider = "sqlite" // ou "postgresql" para produção
+url      = env("DATABASE_URL")
+}
+
+// Modelo principal para armazenar as URLs monitoradas
+model MonitoredUrl {
+id        String   @id @default(cuid())
+createdAt DateTime @default(now())
+updatedAt DateTime @updatedAt
+
+// Dados cadastrais
+url       String   @unique
+name      String?  // Nome/Alias do projeto (opcional)
+
+// Dados do certificado SSL
+expirationDate DateTime?
+issuer         String?
+subject        String?
+
+// Status e métricas
+daysRemaining  Int?
+status         CertificateStatus @default(PENDING)
+lastCheckedAt  DateTime?
+errorMessage   String?
+
+// Histórico de verificações
+checks         CertificateCheck[]
+
+@@index([expirationDate])
+@@index([status])
+@@map("monitored_urls")
+}
+
+// Histórico de verificações para auditoria e análise
+model CertificateCheck {
+id        String   @id @default(cuid())
+createdAt DateTime @default(now())
+
+// Relacionamento
+monitoredUrlId String
+monitoredUrl   MonitoredUrl @relation(fields: [monitoredUrlId], references: [id], onDelete: Cascade)
+
+// Dados da verificação
+expirationDate DateTime?
+daysRemaining  Int?
+status         CertificateStatus
+errorMessage   String?
+responseTime   Int? // tempo de resposta em ms
+
+@@index([monitoredUrlId])
+@@index([createdAt])
+@@map("certificate_checks")
+}
+
+// Enum para os status do certificado (RF03)
+enum CertificateStatus {
+VALID    // 🟢 Mais de 30 dias
+WARNING  // 🟡 Entre 7 e 30 dias
+CRITICAL // 🔴 Menos de 7 dias
+EXPIRED  // 🔴 Já expirado
+ERROR    // ⚪ Erro ao conectar
+PENDING  // Aguardando primeira verificação
+}
+
+// Configurações do sistema (opcional, para futuras expansões)
+model SystemConfig {
+id        String   @id @default(cuid())
+key       String   @unique
+value     String
+updatedAt DateTime @updatedAt
+
+@@map("system_config")
+}
+
+// Tabela para controle de jobs/cron (opcional)
+model ScheduledJob {
+id            String   @id @default(cuid())
+jobName       String   @unique
+lastRunAt     DateTime?
+nextRunAt     DateTime?
+status        JobStatus @default(IDLE)
+errorMessage  String?
+
+@@map("scheduled_jobs")
+}
+
+enum JobStatus {
+IDLE
+RUNNING
+COMPLETED
+FAILED
+}
+
+flowchart TD
+Start([Usuário acessa SSL Guardian]) --> Dashboard[Dashboard Principal]
+
+
+Dashboard --> Choice{O que fazer?}
+
+%% Fluxo de Cadastro
+Choice -->|Adicionar URL| AddURL[Clicar em Adicionar URL]
+AddURL --> FormAdd[Preencher Formulário]
+FormAdd --> InputURL[Inserir URL]
+InputURL --> InputName[Inserir Nome/Alias opcional]
+InputName --> ValidateURL{URL é válida?}
+
+ValidateURL -->|Não| ErrorURL[Exibir erro de validação]
+ErrorURL --> FormAdd
+
+ValidateURL -->|Sim| CheckSSL[Sistema verifica certificado SSL]
+CheckSSL --> SaveDB[(Salvar no banco)]
+SaveDB --> UpdateStatus[Atualizar status PENDING]
+UpdateStatus --> SuccessAdd[Exibir mensagem de sucesso]
+SuccessAdd --> Dashboard
+
+%% Fluxo de Visualização
+Choice -->|Ver URLs| ViewList[Exibir Lista de URLs]
+ViewList --> ShowTable[Tabela com colunas]
+ShowTable --> ColorCode{Status Visual}
+
+ColorCode -->|Mais de 30 dias| Green[🟢 Verde - VALID]
+ColorCode -->|7-30 dias| Yellow[🟡 Amarelo - WARNING]
+ColorCode -->|Menos de 7 dias| Red[🔴 Vermelho - CRITICAL]
+ColorCode -->|Expirado| RedExp[🔴 Vermelho - EXPIRED]
+ColorCode -->|Erro| White[⚪ Branco - ERROR]
+
+Green --> SortTable[Ordenar por dias restantes]
+Yellow --> SortTable
+Red --> SortTable
+RedExp --> SortTable
+White --> SortTable
+
+SortTable --> UserAction{Ação do usuário}
+
+%% Fluxo de Edição
+UserAction -->|Editar| EditButton[Clicar em Editar]
+EditButton --> FormEdit[Abrir formulário de edição]
+FormEdit --> EditFields[Modificar URL ou Nome]
+EditFields --> ValidateEdit{Dados válidos?}
+
+ValidateEdit -->|Não| ErrorEdit[Exibir erro]
+ErrorEdit --> FormEdit
+
+ValidateEdit -->|Sim| RecheckSSL[Reverificar certificado SSL]
+RecheckSSL --> UpdateDB[(Atualizar banco)]
+UpdateDB --> RecalcStatus[Recalcular status e dias]
+RecalcStatus --> SuccessEdit[Exibir mensagem de sucesso]
+SuccessEdit --> Dashboard
+
+%% Fluxo de Exclusão
+UserAction -->|Excluir| DeleteButton[Clicar em Excluir]
+DeleteButton --> ConfirmModal[Exibir modal de confirmação]
+ConfirmModal --> ConfirmChoice{Confirmar?}
+
+ConfirmChoice -->|Não| Dashboard
+ConfirmChoice -->|Sim| DeleteDB[(Remover do banco)]
+DeleteDB --> CascadeDelete[Deletar checks relacionados]
+CascadeDelete --> SuccessDelete[Exibir mensagem de sucesso]
+SuccessDelete --> Dashboard
+
+%% Fluxo de Atualização Automática
+UserAction -->|Aguardar| WaitCron[Aguardando próxima execução]
+
+%% Background Job
+CronJob[Cron Job Diário] -.->|Executa automaticamente| StartJob[Iniciar job]
+StartJob --> UpdateJobStatus[(Atualizar ScheduledJob)]
+UpdateJobStatus --> FetchURLs[(Buscar todas URLs)]
+FetchURLs --> LoopURLs{Para cada URL}
+
+LoopURLs -->|Próxima| CheckCert[Verificar certificado SSL]
+CheckCert --> CreateCheck[(Criar CertificateCheck)]
+CreateCheck --> UpdateURL[(Atualizar MonitoredUrl)]
+UpdateURL --> CalcDays[Calcular dias restantes]
+CalcDays --> UpdateStatusAuto[Atualizar status automático]
+UpdateStatusAuto --> LoopURLs
+
+LoopURLs -->|Fim| CompleteJob[(Atualizar ScheduledJob)]
+CompleteJob --> LogNext[Registrar nextRunAt]
+LogNext --> WaitCron
+
+%% Fluxo de Visualização de Histórico
+UserAction -->|Ver Detalhes| DetailsView[Clicar em URL]
+DetailsView --> ShowDetails[Exibir detalhes completos]
+ShowDetails --> ShowCert[Informações do certificado]
+ShowCert --> ShowHistory[Histórico de verificações]
+ShowHistory --> HistoryTable[Tabela CertificateCheck]
+HistoryTable --> BackToDash[Voltar ao Dashboard]
+BackToDash --> Dashboard
+
+%% Estilos
+classDef successStyle fill:#d4edda,stroke:#28a745,stroke-width:2px
+classDef errorStyle fill:#f8d7da,stroke:#dc3545,stroke-width:2px
+classDef warningStyle fill:#fff3cd,stroke:#ffc107,stroke-width:2px
+classDef infoStyle fill:#d1ecf1,stroke:#17a2b8,stroke-width:2px
+classDef cronStyle fill:#e7e7e7,stroke:#6c757d,stroke-width:2px,stroke-dasharray: 5 5
+
+class Green successStyle
+class Red,RedExp,ErrorURL,ErrorEdit errorStyle
+class Yellow warningStyle
+class White,ShowTable,ShowDetails infoStyle
+class CronJob,StartJob,UpdateJobStatus,CompleteJob cronStyle
+nao vamos implementar a autenticacao por agora, tudo o que for feito de telas e componentes nao devera exigir autenticacao
